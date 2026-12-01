@@ -29,3 +29,8 @@ dist/
 
 # Brainstorming companion sessions
 .superpowers/
+
+# Local Substrate state and build
+/bin/
+/torque-v2-signing.key*
+/torque-v2.db*
