@@ -1,5 +1,10 @@
 # Changelog
 
+## v2 branch
+
+- Replace the orchestration engine with a Substrate work ledger, executor leases,
+  separate review, optional event delivery, and a legacy SQLite importer.
+
 All notable changes to Torque are recorded here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Pre-1.0: minor bumps for additive surface, patch bumps for fixes — breaking changes can land in any minor. Backfilled from tags and `git log`; good-faith, not exhaustive. Torque was renamed from Clockwork, so some older entries' task IDs (`CW-…`) are historical.

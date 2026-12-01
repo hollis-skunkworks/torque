@@ -1,0 +1,14 @@
+app: torque
+variant: service
+profiles: [minimal]
+modules:
+  add: [httphost, secrets, database, auth, identity, cli, mcp, events]
+config:
+  auth:
+    mode: off
+  database:
+    sqlite:
+      path: torque-v2.db
+  identity:
+    setup: offline
+    key_file: torque-v2-signing.key

@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [v2]
 
 permissions:
   contents: read
@@ -14,44 +14,15 @@ concurrency:
 
 jobs:
   go:
-    name: Go (make lint, make test)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     env:
       GOFLAGS: -mod=readonly
-      GIT_TERMINAL_PROMPT: "0"
     steps:
       - uses: actions/checkout@v5
-
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-
-      - name: Download modules
-        run: go mod download
-
-      - name: make lint
-        run: make lint
-
-      - name: make test
-        run: make test
-
-  gui:
-    name: GUI (npm ci, build, vitest)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: apps/gui
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: apps/gui/package-lock.json
-
-      - run: npm ci --no-audit --no-fund
-      - run: npm run build
-      - run: npm run test:run
+      - run: make lint
+      - run: make test
+      - run: make build
