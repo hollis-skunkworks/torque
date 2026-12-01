@@ -64,7 +64,7 @@ func (e endpoint) call(ctx context.Context, l ledger.Ledger, in ledger.Input) (a
 		return l.Entries(ctx, in.ID)
 	}
 	actor := strings.TrimSpace(in.Executor)
-	if principal, ok := libauth.FromContext(ctx); ok && principal.Verified && principal.ID != "" && principal.ID != "local:operator" {
+	if principal, ok := libauth.FromContext(ctx); ok && principal.Verified && principal.ID != "" {
 		actor = principal.ID
 	}
 	if actor == "" {
@@ -151,6 +151,9 @@ func registerTools(app *module.App, l ledger.Ledger) error {
 		mcp.Server(app).RegisterChecked(gmcp.Tool{
 			Name: e.name, Description: e.description, InputSchema: schema,
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				if err := mcp.Authorize(ctx, app, e.name); err != nil {
+					return nil, err
+				}
 				raw, err := json.Marshal(args)
 				if err != nil {
 					return nil, err

@@ -48,12 +48,15 @@ func execute(ctx context.Context, args []string) (result error) {
 	}
 	root.RunE = serve
 	root.AddCommand(&cobra.Command{Use: "serve", Args: cobra.NoArgs, RunE: serve})
-	root.AddCommand(&cobra.Command{Use: "mcp", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	var tokenFile string
+	mcpCommand := &cobra.Command{Use: "mcp", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if err := registerTools(run.App, l); err != nil {
 			return err
 		}
-		return mcp.ServeStdio(cmd.Context(), run.App, mcp.StdioOptions{LocalTrust: true})
-	}})
+		return mcp.ServeStdio(cmd.Context(), run.App, mcp.StdioOptions{TokenFile: tokenFile})
+	}}
+	mcpCommand.Flags().StringVar(&tokenFile, "token-file", "", "path to the MCP caller bearer token")
+	root.AddCommand(mcpCommand)
 	root.AddCommand(&cobra.Command{Use: "migrate-from SNAPSHOT", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		counts, err := l.Import(cmd.Context(), args[0])
 		if err != nil {

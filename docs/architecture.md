@@ -29,9 +29,12 @@ as ordered task entries.
 The HTTP and MCP scopes are `torque.read`, `torque.write`, and
 `torque.review`. The SSE scope is `torque.events`; Substrate also enforces
 the transport scope for MCP. In enforced mode the authenticated principal
-identifies the executor or evaluator. Provide actor names using the
-`executor` field in the local auth-off mode or filesystem-trusted stdio.
-Give automated evaluators separate credentials when running enforced.
+identifies the executor or evaluator. Give evaluators credentials distinct
+from the executor. In auth-off mode, the caller self-reports its actor label
+in the `executor` field. The separation check on those labels exercises the
+workflow in a local test and provides no authenticated separation.
+Stdio under enforce mode requires a token file from `--token-file` or
+`mcp.stdio_token_file`. The verified identity and scopes apply to its tools.
 Only the HTTP service runs outbound relays; stdio writes use the same
 durable outbox for the service to consume.
 
@@ -45,7 +48,10 @@ The shared hub receives status changes in its canonical
 the local stream also receive progress events that keep the same status. Set `HOLLIS_EVENTS_URL` and
 `HOLLIS_AUTH_TOKEN_FILE_TORQUE` to configure it. Configure
 `HOLLIS_EVENTS_SPOOL_DIR` for durable quarantine of permanent upstream
-rejections. Set `TORQUE_WEBHOOK_URL` for an HTTP(S) receiver. Receivers
+rejections. The relay logs a quarantined event ID and rejection code before
+advancing. Recover quarantined records from the spool after correcting the
+upstream configuration. Without a durable quarantine, a permanently
+rejected row remains pending. Set `TORQUE_WEBHOOK_URL` for an HTTP(S) receiver. Receivers
 should deduplicate on the event ID supplied in `Idempotency-Key`.
 Optional sinks retain a delivery backlog until configured and acknowledged.
 Run one service per database to avoid concurrent duplicate dispatch.

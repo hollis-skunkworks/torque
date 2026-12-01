@@ -20,7 +20,8 @@ identity offline with the `identity` CLI or configure an external JWKS issuer.
 
 - HTTP requests use `/api/v1/tasks`; the service exposes its
   [OpenAPI document](cmd/torque/openapi.json) at `/api/v1/openapi.json`.
-- MCP is served through HTTP at `/mcp` or stdio via `bin/torque mcp`.
+- MCP is served through HTTP at `/mcp` or stdio via `bin/torque mcp`. Use
+  `mcp --token-file FILE` with enforced auth.
 - A Substrate SSE observer can subscribe at `/api/events?topic=torque.tasks`.
   The shared event hub and webhook targets are independently optional.
 - The [sample executor](examples/executor.py) exercises the HTTP protocol against

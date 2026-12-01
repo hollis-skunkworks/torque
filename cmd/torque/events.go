@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -49,8 +50,15 @@ func withRelay(ctx context.Context, l ledger.Ledger, target string, publish even
 				return err
 			}
 			disposition := client.Deliver(ctx, []eventbus.Item{{ID: e.ID, Priority: eventbus.PriorityHigh, Body: body}})
-			if len(disposition) == 1 && disposition[0].Disposition != eventbus.DispositionPending {
-				return nil
+			if len(disposition) == 1 {
+				switch disposition[0].Disposition {
+				case eventbus.DispositionSent:
+					return nil
+				case eventbus.DispositionQuarantined:
+					slog.Error("event hub permanently rejected an event; check quarantine", "event_id", e.ID,
+						"reason", disposition[0].Reason, "code", disposition[0].Code)
+					return nil
+				}
 			}
 			return fmt.Errorf("event hub has not settled event %s", e.ID)
 		})
