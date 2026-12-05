@@ -36,6 +36,15 @@ import (
 //	  bootstrap_key_file: /path/issuer.pub.pem
 //	deny_list:
 //	  url: ...               # default <issuer>/auth/denylist
+//	additional_issuers:      # more trusted issuers, beside jwt: (e.g. Warden)
+//	  - issuer: https://warden.example      # required; tokens are routed by "iss"
+//	    audience: torque                    # default torque
+//	    jwks_url: ...                       # default <issuer>/.well-known/jwks.json
+//	    bootstrap_key_file: ...
+//	    deny_list_url: ...                  # no default: set it
+//
+// additional_issuers, when the key is present, replaces the list as a whole
+// (there is no environment equivalent).
 //
 // The static token (TORQUE_API_TOKEN / --token) is a startup input and is not
 // part of the file.
@@ -55,6 +64,30 @@ type authFile struct {
 	DenyList struct {
 		URL *string `yaml:"url"`
 	} `yaml:"deny_list"`
+	AdditionalIssuers *[]issuerFile `yaml:"additional_issuers"`
+}
+
+// issuerFile is one additional_issuers entry.
+type issuerFile struct {
+	Issuer           string `yaml:"issuer"`
+	Audience         string `yaml:"audience"`
+	JWKSURL          string `yaml:"jwks_url"`
+	BootstrapKeyFile string `yaml:"bootstrap_key_file"`
+	DenyListURL      string `yaml:"deny_list_url"`
+}
+
+// issuers converts the file's additional_issuers (nil when the key is absent).
+func (f *authFile) issuers() []IssuerConfig {
+	if f.AdditionalIssuers == nil {
+		return nil
+	}
+	out := make([]IssuerConfig, 0, len(*f.AdditionalIssuers))
+	for _, e := range *f.AdditionalIssuers {
+		t := strings.TrimSpace
+		out = append(out, IssuerConfig{Issuer: t(e.Issuer), Audience: t(e.Audience), JWKSURL: t(e.JWKSURL),
+			BootstrapKeyFile: t(e.BootstrapKeyFile), DenyListURL: t(e.DenyListURL)})
+	}
+	return out
 }
 
 // LoadAuthFile reads path and returns only what the file sets explicitly. exists is false (and the error nil) when the file is
@@ -73,6 +106,7 @@ func LoadAuthFile(path string) (cfg AuthConfig, exists bool, err error) {
 	return AuthConfig{
 		Mode: auth.Mode(val(f.Mode)), Issuer: val(f.JWT.Issuer), Audience: val(f.JWT.Audience), JWKSURL: val(f.JWT.JWKSURL),
 		BootstrapKeyFile: val(f.JWT.BootstrapKeyFile), DenyListURL: val(f.DenyList.URL),
+		AdditionalIssuers: f.issuers(),
 	}, true, nil
 }
 
@@ -206,6 +240,9 @@ func LoadAuthConfigAt(path string, getenv func(string) string) (cfg AuthConfig, 
 		set(&cfg.JWKSURL, fc.JWT.JWKSURL)
 		set(&cfg.BootstrapKeyFile, fc.JWT.BootstrapKeyFile)
 		set(&cfg.DenyListURL, fc.DenyList.URL)
+		if fc.AdditionalIssuers != nil {
+			cfg.AdditionalIssuers = fc.issuers()
+		}
 		if fc.Mode != nil {
 			cfg.Mode = auth.Mode(strings.TrimSpace(*fc.Mode)) // an empty mode is "not set": the dial applies
 		}

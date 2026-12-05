@@ -35,6 +35,12 @@ type AuthConfig struct {
 	JWKSURL          string // default <Issuer>/.well-known/jwks.json
 	BootstrapKeyFile string
 	DenyListURL      string // default <Issuer>/auth/denylist when Issuer is set
+	// AdditionalIssuers are further trusted JWT issuers (e.g. Warden) checked
+	// beside the primary one above. A token is routed to the verifier whose
+	// issuer matches its (unverified) "iss" claim, so a token from one issuer
+	// never makes another issuer's JWKS refetch. Each admission is logged with
+	// the issuer that admitted it (see admitLog).
+	AdditionalIssuers []IssuerConfig
 	// DenyListInterval is the deny-list poll period; default 30s. Revocation
 	// takes effect within one interval after a successful poll. If the
 	// deny-list endpoint is unreachable the last list stays in force (stale),
@@ -57,6 +63,18 @@ type AuthConfig struct {
 	Logger     *slog.Logger
 }
 
+// IssuerConfig is one additional trusted JWT issuer. Issuer is required (it is
+// the "iss" value tokens are routed and checked by). Audience defaults to
+// "torque"; JWKSURL defaults to <Issuer>/.well-known/jwks.json. DenyListURL has
+// no default (issuers differ in where they publish it): set it explicitly.
+type IssuerConfig struct {
+	Issuer           string
+	Audience         string
+	JWKSURL          string
+	BootstrapKeyFile string
+	DenyListURL      string
+}
+
 // reloadFetchTimeout bounds the first JWKS / deny-list fetch a reload requires.
 const reloadFetchTimeout = 10 * time.Second
 
@@ -77,27 +95,50 @@ type Auth struct {
 
 	mu  sync.Mutex // serializes Reload
 	cur *generation
+
+	admits *admitLog // which issuer admitted whom; shared across reloads
+}
+
+// denyFeed is one deny-list endpoint: the list and the one poller that feeds
+// it. A feed is shared across generations (and across issuers) while its URL
+// is unchanged, so a reload cannot forget a revocation.
+type denyFeed struct {
+	list *auth.DenyList
+	stop context.CancelFunc
 }
 
 // generation is what one configuration started: its mode and verifier, and the
-// loops (JWKS refresh, deny-list poll) that belong to it.
+// loops (JWKS refresh per issuer, deny-list polls) that belong to it.
 type generation struct {
 	mode     auth.Mode
 	verifier auth.Verifier
-	verStop  context.CancelFunc // JWKS refresh loop of this verifier
-	denyStop context.CancelFunc // poller feeding denyList (shared across generations while the URL is unchanged)
-	denyURL  string
-	denyList *auth.DenyList
+	verStops []context.CancelFunc // JWKS refresh loops of this generation's verifiers
+	denies   map[string]*denyFeed // by deny-list URL
+}
+
+// has reports whether f is one of g's deny feeds.
+func (g *generation) has(f *denyFeed) bool {
+	if g == nil {
+		return false
+	}
+	for _, x := range g.denies {
+		if x == f {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *generation) stopNew(prev *generation) {
-	// Stop only what this generation started: its verifier loop, and its own
-	// poller when it did not inherit the previous one.
-	if g.verStop != nil {
-		g.verStop()
+	// Stop only what this generation started: its verifier loops, and the
+	// pollers it did not inherit from the previous generation.
+	for _, s := range g.verStops {
+		s()
 	}
-	if g.denyStop != nil && (prev == nil || g.denyList != prev.denyList) {
-		g.denyStop()
+	for _, f := range g.denies {
+		if f.stop != nil && !prev.has(f) {
+			f.stop()
+		}
 	}
 }
 
@@ -117,7 +158,7 @@ func NewAuth(ctx context.Context, c AuthConfig) (*Auth, error) {
 	if lg == nil {
 		lg = slog.Default()
 	}
-	a := &Auth{base: ctx, static: c.StaticToken, addr: c.Addr, scopes: scopeTable(), log: lg}
+	a := &Auth{base: ctx, static: c.StaticToken, addr: c.Addr, scopes: scopeTable(), log: lg, admits: newAdmitLog(lg)}
 	gen, err := a.build(c, nil)
 	if err != nil {
 		return nil, err
@@ -156,16 +197,15 @@ func (a *Auth) Reload(c AuthConfig) error {
 	}
 	prev := a.cur
 	a.cur = next
-	if prev.verStop != nil {
-		prev.verStop()
+	for _, s := range prev.verStops {
+		s()
 	}
-	if prev.denyStop != nil && prev.denyList != next.denyList {
-		prev.denyStop() // the old endpoint's poller and list are replaced
+	for _, f := range prev.denies {
+		if f.stop != nil && !next.has(f) {
+			f.stop() // an endpoint no longer configured: its poller and list go
+		}
 	}
 	a.logMode(c, next.mode, "reload")
-	if next.denyStop == nil && prev.denyList == next.denyList {
-		next.denyStop = prev.denyStop // the shared list keeps its one poller
-	}
 	return nil
 }
 
@@ -215,85 +255,132 @@ func resolveMode(c AuthConfig) (auth.Mode, error) {
 // build resolves the mode and builds the verifier chain for c. prev is the
 // running generation (nil at startup); a non-nil prev means this is a reload.
 // Anything build starts is stopped again if build fails.
+//
+// The chain is: the primary issuer (jwt: block), then each additional issuer,
+// then the static token. Every JWT verifier is wrapped so it only sees tokens
+// whose "iss" names its issuer, and so each admission is attributed in the log.
 func (a *Auth) build(c AuthConfig, prev *generation) (*generation, error) {
 	mode, err := resolveMode(c)
 	if err != nil {
 		return nil, err
 	}
-	gen := &generation{mode: mode}
+	gen := &generation{mode: mode, denies: map[string]*denyFeed{}}
 	ok := false
 	defer func() {
 		if !ok {
 			gen.stopNew(prev)
 		}
 	}()
-	reload := prev != nil
 	var vs []auth.Verifier
 	if c.Issuer != "" || c.JWKSURL != "" || c.BootstrapKeyFile != "" {
 		issuer := strings.TrimRight(c.Issuer, "/")
-		jwksURL := c.JWKSURL
-		if jwksURL == "" && issuer != "" {
-			jwksURL = issuer + "/.well-known/jwks.json"
-		}
-		audience := c.Audience
-		if audience == "" {
-			audience = AuthApp
-		}
-		cfg := auth.JWTConfig{Issuer: c.Issuer, Audience: audience, JWKSURL: jwksURL, BootstrapKeyFile: c.BootstrapKeyFile}
 		denyURL := c.DenyListURL
 		if denyURL == "" && issuer != "" {
 			denyURL = issuer + "/auth/denylist"
 		}
-		reusing := false
-		if denyURL != "" {
-			gen.denyURL = denyURL
-			if prev != nil && prev.denyList != nil && prev.denyURL == denyURL {
-				gen.denyList, gen.denyStop, reusing = prev.denyList, prev.denyStop, true
-			} else {
-				gen.denyList = auth.NewDenyList()
-			}
-			cfg.DenyList = gen.denyList
-		}
-		jv, err := auth.NewJWTVerifier(cfg)
+		v, err := a.buildIssuer(gen, prev, IssuerConfig{Issuer: c.Issuer, Audience: c.Audience, JWKSURL: c.JWKSURL,
+			BootstrapKeyFile: c.BootstrapKeyFile, DenyListURL: denyURL}, c.DenyListInterval)
 		if err != nil {
-			return nil, fmt.Errorf("auth: %w", err)
+			return nil, err
 		}
-		if reload && jwksURL != "" && c.BootstrapKeyFile == "" {
-			rctx, cancel := context.WithTimeout(a.base, reloadFetchTimeout)
-			rerr := jv.Refresh(rctx)
-			cancel()
-			if rerr != nil {
-				return nil, fmt.Errorf("auth: first JWKS fetch failed (the running configuration is kept): %s", scrubTransport(rerr))
-			}
+		vs = append(vs, v)
+	}
+	for i, ic := range c.AdditionalIssuers {
+		if strings.TrimSpace(ic.Issuer) == "" {
+			return nil, fmt.Errorf("auth: additional_issuers[%d]: issuer is required", i)
 		}
-		if denyURL != "" && !reusing {
-			poller := &auth.DenyListPoller{URL: denyURL, List: gen.denyList, Interval: c.DenyListInterval}
-			if reload {
-				pctx, cancel := context.WithTimeout(a.base, reloadFetchTimeout)
-				perr := poller.Poll(pctx)
-				cancel()
-				if perr != nil {
-					return nil, fmt.Errorf("auth: first fetch from the new deny-list endpoint failed (the running configuration is kept): %s", scrubTransport(perr))
-				}
-			}
-			dctx, dcancel := context.WithCancel(a.base)
-			gen.denyStop = dcancel
-			go poller.Run(dctx)
+		if ic.Issuer == c.Issuer {
+			return nil, fmt.Errorf("auth: additional_issuers[%d]: issuer %q is already the primary issuer", i, ic.Issuer)
 		}
-		vctx, vcancel := context.WithCancel(a.base)
-		gen.verStop = vcancel
-		go jv.Run(vctx)
-		vs = append(vs, jv)
+		v, err := a.buildIssuer(gen, prev, ic, c.DenyListInterval)
+		if err != nil {
+			return nil, fmt.Errorf("auth: additional_issuers[%d] (%s): %w", i, ic.Issuer, err)
+		}
+		vs = append(vs, v)
 	}
 	if a.static != "" {
-		vs = append(vs, auth.NewAPIKeyVerifier(auth.APIKey{
+		vs = append(vs, admitting{name: "static-token", log: a.admits, v: auth.NewAPIKeyVerifier(auth.APIKey{
 			Hash: auth.HashKey(a.static), ID: "torque/static-token", Display: "TORQUE_API_TOKEN",
 			Scopes: []string{AuthApp + ".*"},
-		}))
+		})})
 	}
 	gen.verifier = auth.Chain(vs...)
 	ok = true
 	return gen, nil
+}
+
+// buildIssuer builds and starts one issuer's JWT verifier (JWKS loop, deny-list
+// feed) into gen and returns it wrapped for issuer routing and attribution.
+func (a *Auth) buildIssuer(gen, prev *generation, ic IssuerConfig, denyInterval time.Duration) (auth.Verifier, error) {
+	reload := prev != nil
+	issuer := strings.TrimRight(ic.Issuer, "/")
+	jwksURL := ic.JWKSURL
+	if jwksURL == "" && issuer != "" {
+		jwksURL = issuer + "/.well-known/jwks.json"
+	}
+	audience := ic.Audience
+	if audience == "" {
+		audience = AuthApp
+	}
+	cfg := auth.JWTConfig{Issuer: ic.Issuer, Audience: audience, JWKSURL: jwksURL, BootstrapKeyFile: ic.BootstrapKeyFile}
+	if denyURL := ic.DenyListURL; denyURL != "" {
+		feed, err := a.denyFeed(gen, prev, denyURL, denyInterval)
+		if err != nil {
+			return nil, err
+		}
+		cfg.DenyList = feed.list
+	}
+	jv, err := auth.NewJWTVerifier(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("auth: %w", err)
+	}
+	if reload && jwksURL != "" && ic.BootstrapKeyFile == "" {
+		rctx, cancel := context.WithTimeout(a.base, reloadFetchTimeout)
+		rerr := jv.Refresh(rctx)
+		cancel()
+		if rerr != nil {
+			return nil, fmt.Errorf("auth: first JWKS fetch failed (the running configuration is kept): %s", scrubTransport(rerr))
+		}
+	}
+	vctx, vcancel := context.WithCancel(a.base)
+	gen.verStops = append(gen.verStops, vcancel)
+	go jv.Run(vctx)
+	name := ic.Issuer
+	if name == "" {
+		name = "bootstrap-key"
+	}
+	return admitting{name: name, iss: ic.Issuer, log: a.admits, v: jv}, nil
+}
+
+// denyFeed returns gen's feed for url: the previous generation's when it had
+// one (an unchanged endpoint keeps its list across reloads), one this
+// generation already made for another issuer, or a new one, whose first poll
+// must succeed on a reload.
+func (a *Auth) denyFeed(gen, prev *generation, url string, interval time.Duration) (*denyFeed, error) {
+	if f, ok := gen.denies[url]; ok {
+		return f, nil
+	}
+	if prev != nil {
+		if f, ok := prev.denies[url]; ok {
+			gen.denies[url] = f
+			return f, nil
+		}
+	}
+	f := &denyFeed{list: auth.NewDenyList()}
+	poller := &auth.DenyListPoller{URL: url, List: f.list, Interval: interval}
+	if prev != nil {
+		pctx, cancel := context.WithTimeout(a.base, reloadFetchTimeout)
+		perr := poller.Poll(pctx)
+		cancel()
+		if perr != nil {
+			return nil, fmt.Errorf("auth: first fetch from the new deny-list endpoint failed (the running configuration is kept): %s", scrubTransport(perr))
+		}
+	}
+	dctx, dcancel := context.WithCancel(a.base)
+	f.stop = dcancel
+	gen.denies[url] = f
+	go poller.Run(dctx)
+	return f, nil
 }
 
 // scrubTransport describes a fetch error without the request URL, which comes
