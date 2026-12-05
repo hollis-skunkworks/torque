@@ -52,6 +52,9 @@ func TestAssignmentOwnerProjectionWhenNothingStronger(t *testing.T) {
 func TestAssignmentUnitRunFailedExpiresAndKeepsHolder(t *testing.T) {
 	svc := setupService(t)
 	ctx := context.Background()
+	// The lease deadline below is a fixed date: pin the clock before it, or the
+	// lease lapses on its own once the wall clock passes it.
+	svc.Assignment.SetNowForTest(func() time.Time { return time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC) })
 	var posted []map[string]any
 	svc.Assignment.SetStatusSink(func(_ context.Context, tk *sqlstore.TaskRecord, a *service.TaskAssignment, text string) error {
 		posted = append(posted, map[string]any{"task": tk.ID, "reason": a.EndReason, "urn": a.AssigneeURN, "text": text})
