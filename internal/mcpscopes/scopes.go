@@ -5,22 +5,30 @@ package mcpscopes
 
 import "github.com/hollis-labs/libs/security/auth"
 
-// Scopes a Torque bearer can hold. Admin implies nothing else: a token that
+// Scopes a Torque bearer can hold. No scope implies another: a token that
 // needs reads and admin carries both (or torque.*).
+//
+// Dispatch covers the tools that start or carry out work: dispatching a unit
+// as a team and the team workers' claim loop. It is separate from Write so a
+// ledger grant (read + write: tasks, status, comments, artifacts) can record
+// work without being able to start it.
 const (
-	Read  = "torque.read"
-	Write = "torque.write"
-	Admin = "torque.admin"
+	Read     = "torque.read"
+	Write    = "torque.write"
+	Dispatch = "torque.dispatch"
+	Admin    = "torque.admin"
 )
 
 const (
-	read  = Read
-	write = Write
-	admin = Admin
+	read     = Read
+	write    = Write
+	dispatch = Dispatch
+	admin    = Admin
 )
 
 // Tools is the hand-reviewed tool -> scope table. read: no state change.
-// write: changes tasks, plans, comments and other records. admin: changes
+// write: changes tasks, plans, comments and other records. dispatch: starts
+// a unit of work or runs the team claim loop. admin: changes
 // settings or the scheduler, hard-deletes in bulk, or starts/stops/resumes
 // agent sessions and plans (which run agents).
 var Tools = map[string]string{
@@ -159,10 +167,10 @@ var Tools = map[string]string{
 	"torque_template_get":              read,
 	"torque_template_list":             read,
 	"torque_template_update":           write,
-	"torque_unit_dispatch":             write,
-	"torque_workstream_claim_next":     write,
-	"torque_workstream_heartbeat":      write,
-	"torque_workstream_release":        write,
+	"torque_unit_dispatch":             dispatch,
+	"torque_workstream_claim_next":     dispatch,
+	"torque_workstream_heartbeat":      dispatch,
+	"torque_workstream_release":        dispatch,
 }
 
 // AddTo registers the /mcp transport route and every tool in Tools on t.

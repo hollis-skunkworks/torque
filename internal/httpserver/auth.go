@@ -397,12 +397,34 @@ func scrubTransport(err error) string {
 	return msg
 }
 
-// scopeTable maps the HTTP surface to two scopes: torque.read for safe
-// methods and torque.write for the rest. /mcp needs authentication only at
-// the transport; each tool call is scoped by mcpscopes (AuthorizeTool).
+// scopeTable maps the HTTP surface: torque.read for safe methods and
+// torque.write for the rest, except the routes that start work or change the
+// scheduler, which need the same scope as their MCP tools (torque.dispatch or
+// torque.admin), so a ledger grant cannot reach them over REST either. /mcp
+// needs authentication only at the transport; each tool call is scoped by
+// mcpscopes (AuthorizeTool). The first matching route wins.
 func scopeTable() *auth.ScopeTable {
-	return mcpscopes.AddTo(auth.NewScopeTable()).
+	t := mcpscopes.AddTo(auth.NewScopeTable())
+	for _, r := range executionRoutes {
+		t.Route(r.method, r.pattern, r.scope)
+	}
+	return t.
 		Route("GET", "*", AuthApp+".read").
 		Route("HEAD", "*", AuthApp+".read").
 		Route("*", "*", AuthApp+".write")
+}
+
+// executionRoutes are the REST counterparts of the dispatch and admin MCP
+// tools in mcpscopes (same handlers, so the same scope).
+var executionRoutes = []struct{ method, pattern, scope string }{
+	{"POST", "/api/v1/units/dispatch", mcpscopes.Dispatch},       // torque_unit_dispatch
+	{"POST", "/api/v1/workstreams/claim", mcpscopes.Dispatch},    // torque_workstream_claim_next
+	{"POST", "/api/v1/workstreams/claims/*", mcpscopes.Dispatch}, // heartbeat, release
+	{"POST", "/api/v1/scheduler/toggle", mcpscopes.Admin},        // torque_scheduler_toggle
+	{"PUT", "/api/v1/settings", mcpscopes.Admin},                 // torque_settings_save
+	{"PUT", "/api/v1/settings/{key}", mcpscopes.Admin},           // torque_settings_save
+	{"POST", "/api/v1/sessions/launch", mcpscopes.Admin},         // torque_session_launch
+	{"POST", "/api/v1/sessions/{id}/stop", mcpscopes.Admin},      // torque_session_stop
+	{"POST", "/api/v1/sessions/{id}/resume", mcpscopes.Admin},    // torque_session_resume
+	{"POST", "/api/v1/plans/{id}/start", mcpscopes.Admin},        // torque_plan_start
 }
