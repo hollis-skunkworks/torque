@@ -128,6 +128,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **Starting work needs its own scope, so a ledger grant cannot start it.** New `torque.dispatch` scope for `torque_unit_dispatch` and the team claim loop (`torque_workstream_claim_next`, `_heartbeat`, `_release`), previously `torque.write`. Their REST routes now need the same scope as their MCP tools: `torque.dispatch` for `POST /api/v1/units/dispatch` and `/api/v1/workstreams/claim[s/*]`; `torque.admin` for the scheduler toggle, settings writes, session launch/stop/resume and plan start, which were `torque.write` over REST. A `torque.read torque.write` token (the Orchestrator's manual ledger) can record tasks, status, comments and artifacts but not dispatch, claim, launch or toggle. The static token (`torque.*`) is unaffected. Only `enforce` rejects; `off` and `permissive` log as before. See SECURITY.md, "Execution routes".
 - **`TORQUE_SCHED_MAX_PER_PROJECT` now defaults to 6 (was 1)**, at the owner's request. It applies to every task kind when the scheduler is enabled, not only units of work. Set the live value in the service env file. Unit dispatch has its own global limit, `TORQUE_UNIT_MAX_ACTIVE` (default 4).
 - Adopt published Harness v0.3.1, llm-core v0.1.0, agent v0.3.0 and
   plugin-mcp v0.2.0 packages (CW-20261009-0005). Agent boot artifacts use

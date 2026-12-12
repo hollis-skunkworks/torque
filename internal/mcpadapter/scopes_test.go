@@ -50,8 +50,32 @@ func TestToolScopesMatchAnnotations(t *testing.T) {
 	for name, scope := range mcpscopes.Tools {
 		_, ok := toolAnnotations[name]
 		assert.True(t, ok, "%s is scoped but is not a known tool (stale entry)", name)
-		assert.Contains(t, []string{mcpscopes.Read, mcpscopes.Write, mcpscopes.Admin}, scope, name)
+		assert.Contains(t, []string{mcpscopes.Read, mcpscopes.Write, mcpscopes.Dispatch, mcpscopes.Admin}, scope, name)
 	}
+}
+
+// A ledger grant (torque.read + torque.write) can look up and record work
+// (tasks, status, comments, artifacts) but cannot start it: unit dispatch, the
+// team claim loop, sessions, plan/sprint starts and the scheduler sit outside
+// read and write.
+func TestLedgerGrantExcludesExecutionTools(t *testing.T) {
+	ledger := map[string]bool{mcpscopes.Read: true, mcpscopes.Write: true}
+	for _, name := range []string{
+		"torque_task_get", "torque_task_list", "torque_task_create", "torque_task_update",
+		"torque_task_transition", "torque_comment_add", "torque_comment_list",
+		"torque_artifact_create", "torque_artifact_list",
+	} {
+		assert.True(t, ledger[mcpscopes.Tools[name]], "%s should be in the ledger grant", name)
+	}
+	for _, name := range []string{
+		"torque_unit_dispatch", "torque_workstream_claim_next", "torque_workstream_heartbeat",
+		"torque_workstream_release", "torque_scheduler_toggle", "torque_settings_save",
+		"torque_session_launch", "torque_session_create", "torque_session_resume", "torque_session_stop",
+		"torque_plan_start", "torque_sprint_start", "torque_task_bulk_delete",
+	} {
+		assert.False(t, ledger[mcpscopes.Tools[name]], "%s must not be reachable with read + write", name)
+	}
+	assert.Equal(t, mcpscopes.Dispatch, mcpscopes.Tools["torque_unit_dispatch"])
 }
 
 func setupServiceForScopes(t *testing.T) *service.Service {

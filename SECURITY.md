@@ -88,9 +88,11 @@ Torque is designed as a local-first tool for one operator on one machine.
 
 What each mode does:
 
-- `off` (default): the rules above are unchanged. A request that presents a valid JWT with the needed scope (`torque.read` for GET/HEAD, `torque.write` otherwise) is admitted and attributed; every other request is decided by the loopback / `TORQUE_API_TOKEN` rules.
+- `off` (default): the rules above are unchanged. A request that presents a valid JWT with the needed scope (`torque.read` for GET/HEAD, `torque.write` otherwise, except the execution routes below) is admitted and attributed; every other request is decided by the loopback / `TORQUE_API_TOKEN` rules.
 - `permissive`: as `off`, and anything `enforce` would have refused is logged as "would deny".
 - `enforce`: only a valid JWT with the needed scope, or the static token (which carries `torque.*`), is admitted. Anonymous callers get 401, an under-scoped token 403. `/mcp` needs a valid token at the transport and each tool call is scoped separately.
+
+**Execution routes.** Starting work is outside `torque.write`, so a ledger grant (`torque.read torque.write`: tasks, status, comments, artifacts) records work without starting it. `torque.dispatch` covers unit dispatch and the team claim loop (`torque_unit_dispatch`, `torque_workstream_*`; `POST /api/v1/units/dispatch`, `/api/v1/workstreams/claim`, `/api/v1/workstreams/claims/*`). `torque.admin` covers the scheduler, settings, sessions and plan starts, on REST as on MCP (`POST /api/v1/scheduler/toggle`, `PUT /api/v1/settings[/{key}]`, `POST /api/v1/sessions/launch`, `/sessions/{id}/stop`, `/sessions/{id}/resume`, `/plans/{id}/start`). The static token's `torque.*` covers both.
 
 **Reloading without a restart.** Put the settings in `auth.yaml` in Torque's config directory (`torque path` shows it) instead of the environment and `torque serve` re-reads them on an edit (checked every 2 seconds, applied once the file is stable) or on `SIGHUP`:
 
