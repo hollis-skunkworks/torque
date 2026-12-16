@@ -294,10 +294,19 @@ Configure the **serve process** with endpoint URLs and credential **file paths**
 
 Credentials are read for every request, so rotating a provisioned file does not
 require a Torque restart. There are no inline-token settings for these clients.
-Provisioning is separate: Registry needs `registry.write` and
-`registry.workstream.ensure` plus the dispatcher's authority mapping; Tesseract
-needs event-write access to the intended project status namespaces. Do not copy
-credentials into a task, plan, environment token value, or repository.
+Registry issues and stores workstream and correlation IDs. Torque is one
+client. With the direct registration contract, any authenticated application
+or agent can use `POST /v1/workstreams/ensure` and
+`POST /v1/correlations/register` without a dispatcher or launcher. Use the
+same logical key, project and Registry identity domain to resolve the same
+workstream. Torque dispatch is optional. Tether launch context only propagates
+an existing ID.
+
+Keep current credentials and mappings when upgrading. Earlier Registry versions
+require `registry.write`, `registry.workstream.ensure` and an authority mapping
+for ensure. Explicit mappings keep their original identity domains. Tesseract
+needs event-write access to the intended project status namespaces. Keep
+credential values out of tasks, plans, repositories and environment variables.
 
 The logical ensure key is `metadata.unit_plan.workstream_id` for units. For
 executor dispatch it is `metadata.ops_id`, then `metadata.workstream_key`, then a
@@ -307,7 +316,7 @@ Registry receives `POST /v1/workstreams/ensure` with `{key, project_urns?}` and 
 stable `Idempotency-Key` derived from the project and logical key. Torque does
 not supply a name or alter authored Registry attributes. Registry owns the
 canonical `workstream:<ULID>`; different tasks with the same key/project resolve
-to the same Registry identity under the configured service authority. Torque
+to the same Registry identity in the same Registry identity domain. Torque
 resolves `project_urns` from the local project's `external_authority=registry`
 and `external_id=project:<slug>`; local `PRJ-*` storage IDs never enter this
 Registry domain. The local ID, canonical Registry project and namespace slug
