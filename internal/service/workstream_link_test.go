@@ -124,3 +124,55 @@ func TestTaskListFiltersByLinkedWorkstream(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{a, b}, got)
 }
+
+// The backfill: dry-run writes nothing, applying links, a repeat is a no-op, another workstream
+// is refused without force, a legacy Ops slug is kept as ops_id, a missing task is reported.
+func TestLinkWorkstreamBackfill(t *testing.T) {
+	svc := setupService(t)
+	thread, e := svc.Task.Create(service.TaskCreateInput{Title: "CW-20261217-0008 stand-in", Metadata: map[string]any{"note": "keep"}})
+	require.NoError(t, e)
+	legacy, e := svc.Task.Create(service.TaskCreateInput{Title: "legacy", Metadata: map[string]any{"workstream_id": "ops-manifold"}})
+	require.NoError(t, e)
+
+	dry, e := svc.Task.LinkWorkstream(thread.ID, linkedID, true, false)
+	require.NoError(t, e)
+	require.Equal(t, service.LinkLinked, dry.Action)
+	require.True(t, dry.DryRun)
+	require.Nil(t, taskMeta(t, svc, thread.ID)["workstream_id"], "a dry run writes nothing")
+
+	res, e := svc.Task.LinkWorkstream(thread.ID, linkedID, false, false)
+	require.NoError(t, e)
+	require.Equal(t, service.LinkLinked, res.Action)
+	m := taskMeta(t, svc, thread.ID)
+	require.Equal(t, linkedID, m["workstream_id"])
+	require.Equal(t, "keep", m["note"], "other metadata is untouched")
+
+	again, e := svc.Task.LinkWorkstream(thread.ID, linkedID, false, false)
+	require.NoError(t, e)
+	require.Equal(t, service.LinkAlready, again.Action)
+
+	other := "workstream:01M9ZVGBYDHETSGTFE24XEYD9Z"
+	conflict, e := svc.Task.LinkWorkstream(thread.ID, other, false, false)
+	require.NoError(t, e)
+	require.Equal(t, service.LinkConflict, conflict.Action)
+	require.Equal(t, linkedID, taskMeta(t, svc, thread.ID)["workstream_id"])
+	forced, e := svc.Task.LinkWorkstream(thread.ID, other, false, true)
+	require.NoError(t, e)
+	require.Equal(t, service.LinkLinked, forced.Action)
+	require.Equal(t, other, taskMeta(t, svc, thread.ID)["workstream_id"])
+
+	_, e = svc.Task.LinkWorkstream(legacy.ID, linkedID, false, false)
+	require.NoError(t, e)
+	lm := taskMeta(t, svc, legacy.ID)
+	require.Equal(t, linkedID, lm["workstream_id"])
+	require.Equal(t, "ops-manifold", lm["ops_id"], "the Ops item the slug named is kept")
+	rec, e := svc.Task.Get(legacy.ID)
+	require.NoError(t, e)
+	require.Equal(t, "ops-manifold", service.OpsIDOf(rec))
+
+	missing, e := svc.Task.LinkWorkstream("CW-19990101-0001", linkedID, false, false)
+	require.NoError(t, e)
+	require.Equal(t, service.LinkMissing, missing.Action)
+	_, e = svc.Task.LinkWorkstream(thread.ID, "not-a-workstream", false, false)
+	require.Error(t, e)
+}
