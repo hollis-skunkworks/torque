@@ -33,6 +33,7 @@ func main() {
 	root.AddCommand(pathCmd())
 	root.AddCommand(serveCmd())
 	root.AddCommand(costBackfillCmd())
+	root.AddCommand(workstreamLinkCmd())
 	root.AddCommand(aarCmd())
 	root.AddCommand(fkOrphanCleanupCmd())
 	root.AddCommand(judgeCmd())
