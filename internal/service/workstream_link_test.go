@@ -102,3 +102,25 @@ func TestMalformedWorkstreamLinkIsRefused(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"workstream_id": "workstream:nope"})
 	require.ErrorAs(t, svc.Task.Update(task.ID, service.TaskUpdateInput{TaskUpdate: sqlstore.TaskUpdate{Metadata: &sql.NullString{String: string(raw), Valid: true}}}), &ve)
 }
+
+// The task list can be filtered to the tasks linked to a workstream (what Ops activity reads).
+func TestTaskListFiltersByLinkedWorkstream(t *testing.T) {
+	svc := setupService(t)
+	mk := func(title string, meta map[string]any) string {
+		task, e := svc.Task.Create(service.TaskCreateInput{Title: title, Metadata: meta})
+		require.NoError(t, e)
+		return task.ID
+	}
+	a := mk("a", map[string]any{"workstream_id": linkedID})
+	b := mk("b", map[string]any{"workstream_id": linkedID, "note": "x"})
+	mk("other workstream", map[string]any{"workstream_id": "workstream:01M9ZVGBYDHETSGTFE24XEYD9Z"})
+	mk("legacy slug", map[string]any{"workstream_id": "ops-work"})
+	mk("no metadata", nil)
+	res, e := svc.Task.Query(service.TaskQuery{WorkstreamID: linkedID})
+	require.NoError(t, e)
+	var got []string
+	for _, tk := range res.Tasks {
+		got = append(got, tk.ID)
+	}
+	require.ElementsMatch(t, []string{a, b}, got)
+}

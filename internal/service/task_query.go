@@ -64,6 +64,7 @@ type TaskQuery struct {
 	Kind           string
 	SourceType     string
 	SourceRef      string
+	WorkstreamID   string
 	Trust          string
 	CheckpointMode string
 	ParentID       string
@@ -440,6 +441,7 @@ func normalizeTaskQuery(q TaskQuery) (sqlstore.TaskFilter, int, string, string, 
 		Kind:             q.Kind,
 		SourceType:       q.SourceType,
 		SourceRef:        q.SourceRef,
+		WorkstreamID:     q.WorkstreamID,
 		Trust:            q.Trust,
 		CheckpointMode:   q.CheckpointMode,
 		Manual:           q.Manual,

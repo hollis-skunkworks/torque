@@ -257,9 +257,11 @@ type TaskFilter struct {
 	Offset int
 
 	// Facet filters (migration 007)
-	Kind           string
-	SourceType     string
-	SourceRef      string
+	Kind       string
+	SourceType string
+	SourceRef  string
+	// WorkstreamID matches a canonical metadata.workstream_id: the tasks linked to that workstream (S23b).
+	WorkstreamID   string
 	Trust          string
 	CheckpointMode string
 
@@ -980,6 +982,10 @@ func (s *Store) taskListPredicates(f TaskFilter) ([]string, []any, error) {
 	if f.SourceRef != "" {
 		where = append(where, "source_ref = ?")
 		args = append(args, f.SourceRef)
+	}
+	if f.WorkstreamID != "" {
+		where = append(where, "(json_valid(metadata) AND json_extract(metadata, '$.workstream_id') = ?)")
+		args = append(args, f.WorkstreamID)
 	}
 	if f.Trust != "" {
 		where = append(where, "trust = ?")
