@@ -229,6 +229,10 @@ func (d *DispatchSync) prepare(ctx context.Context, t *sqlstore.TaskRecord, key,
 	if d == nil || d.cfg.RegistryURL == "" {
 		return nil
 	}
+	// A task linked to its workstream reports there; no per-task workstream is ensured (S23b).
+	if LinkedWorkstream(t) != "" {
+		return nil
+	}
 	lock := d.taskLock(t.ID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -507,21 +511,30 @@ func (d *DispatchSync) deliver(ctx context.Context, entry sqlstore.OutboxEvent) 
 	if ev.Kind == catalog.KindTaskStateChanged && p.To == "doing" && !isUnit {
 		state = "started"
 	}
-	r, e := d.store.DispatchEventWorkstream(ctx, ev.ID)
-	if errors.Is(e, sql.ErrNoRows) {
-		if e = d.Prepare(ctx, t); e != nil && !errors.Is(e, ErrWorkstreamClosed) {
+	// S23b: a task linked to its workstream reports there, whatever workstream the event was
+	// scoped to and without a per-task Registry binding.
+	linked := LinkedWorkstream(t)
+	var r sqlstore.DispatchWorkstream
+	if linked != "" {
+		_, namespace := d.projectScope(t.ProjectID.String)
+		r = sqlstore.DispatchWorkstream{TaskID: t.ID, Key: "linked", ID: linked, State: "ensured", NamespaceProject: namespace}
+	} else {
+		r, e = d.store.DispatchEventWorkstream(ctx, ev.ID)
+		if errors.Is(e, sql.ErrNoRows) {
+			if e = d.Prepare(ctx, t); e != nil && !errors.Is(e, ErrWorkstreamClosed) {
+				return e
+			}
+			r, e = d.store.DispatchWorkstream(ctx, t.ID)
+		}
+		if e != nil {
 			return e
 		}
-		r, e = d.store.DispatchWorkstream(ctx, t.ID)
-	}
-	if e != nil {
-		return e
-	}
-	if r.State == "closed" && r.ID == "" {
-		return nil
-	}
-	if r.State != "ensured" && r.State != "closed" {
-		return fmt.Errorf("status delivery pending Registry for task %s", t.ID)
+		if r.State == "closed" && r.ID == "" {
+			return nil
+		}
+		if r.State != "ensured" && r.State != "closed" {
+			return fmt.Errorf("status delivery pending Registry for task %s", t.ID)
+		}
 	}
 	ws := ev.Scope.WorkstreamID
 	if ws == "" {
@@ -529,6 +542,9 @@ func (d *DispatchSync) deliver(ctx context.Context, entry sqlstore.OutboxEvent) 
 	}
 	if ws == "" {
 		ws = r.ID
+	}
+	if linked != "" {
+		ws = linked
 	}
 	runID := p.RunID
 	if runID == "" {

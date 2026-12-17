@@ -431,7 +431,7 @@ Example: {"title":"Fix auth bug","description":"Login returns 500","priority":"2
 		withString("trust", desc("trusted|normal|untrusted (defaulted by source_type)")),
 		withString("checkpoint_mode", desc("none|blocking|non_blocking (default none, EXCEPT kind=decision, which defaults to blocking and accepts nothing else). Omit it on a decision task and blocking is applied; passing none or non_blocking there is rejected.")),
 		withString("on_checkpoint_response", desc("resume|review|custom (default resume)")),
-		withString("metadata", desc("JSON object: freeform metadata, including metadata.wait for kind=wait")),
+		withString("metadata", desc("JSON object: freeform metadata, including metadata.wait for kind=wait. metadata.workstream_id (workstream:<ULID>) links a coordination thread to its Registry workstream: its status events and Torque comments then appear in that workstream's activity; set it at creation.")),
 		withString("parent_id", desc("Optional parent task ID (migration 013). Empty = top of lineage.")),
 		withString("on_review", desc("Hook on review (pause|notify|auto-approve; default pause)")),
 		withString("blocked_reason", desc("Blocked reason (also useful as pure tracking metadata, e.g. \"waiting on legal\")")),

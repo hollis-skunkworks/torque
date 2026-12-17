@@ -692,6 +692,9 @@ func parseHTTPTaskQuery(q url.Values, extra ...string) (service.TaskQuery, *task
 	if v := q.Get("source_ref"); v != "" {
 		query.SourceRef = v
 	}
+	if v := q.Get("workstream_id"); v != "" {
+		query.WorkstreamID = v
+	}
 	if v := q.Get("trust"); v != "" {
 		query.Trust = v
 	}
@@ -810,7 +813,7 @@ func validateTaskListQueryKeys(q url.Values, extra ...string) *taskListQueryErro
 	supported := map[string]bool{
 		"status": true, "priority": true, "priority_gte": true, "priority_lte": true, "sprint_id": true, "project_id": true, "epic_id": true,
 		"executor": true, "kind": true, "include_internal": true, "eligible": true, "source_type": true,
-		"source_ref": true, "trust": true, "checkpoint_mode": true, "parent_id": true,
+		"source_ref": true, "workstream_id": true, "trust": true, "checkpoint_mode": true, "parent_id": true,
 		"manual": true, "tags": true, "tag": true, "tags_any": true, "tags_none": true, "missing": true, "present": true, "search": true, "limit": true, "offset": true,
 		"agent_profile": true, "launch_profile": true,
 		"created_after": true, "created_before": true, "updated_after": true, "updated_before": true,

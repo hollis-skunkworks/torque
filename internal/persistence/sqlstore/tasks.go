@@ -257,9 +257,11 @@ type TaskFilter struct {
 	Offset int
 
 	// Facet filters (migration 007)
-	Kind           string
-	SourceType     string
-	SourceRef      string
+	Kind       string
+	SourceType string
+	SourceRef  string
+	// WorkstreamID matches a canonical metadata.workstream_id: the tasks linked to that workstream (S23b).
+	WorkstreamID   string
 	Trust          string
 	CheckpointMode string
 
@@ -981,6 +983,10 @@ func (s *Store) taskListPredicates(f TaskFilter) ([]string, []any, error) {
 		where = append(where, "source_ref = ?")
 		args = append(args, f.SourceRef)
 	}
+	if f.WorkstreamID != "" {
+		where = append(where, "(json_valid(metadata) AND json_extract(metadata, '$.workstream_id') = ?)")
+		args = append(args, f.WorkstreamID)
+	}
 	if f.Trust != "" {
 		where = append(where, "trust = ?")
 		args = append(args, f.Trust)
@@ -1399,12 +1405,15 @@ func updateTaskExec(ex dbExecer, id string, u TaskUpdate) error {
 	if u.Metadata != nil {
 		// A caller's metadata replaces the column but never the dispatcher's
 		// unit_run record: carry the stored one over, atomically, in this UPDATE.
+		// The dispatcher's binding is stamped back too, except that a canonical
+		// workstream_id the caller sets that differs from the binding's is a link (S23b)
+		// and is kept.
 		setClauses = append(setClauses, `metadata = json_patch(CASE
 			WHEN json_valid(metadata) AND json_extract(metadata, '$.unit_run') IS NOT NULL
 			THEN json_set(CASE WHEN json_valid(?) THEN ? ELSE '{}' END, '$.unit_run', json(json_extract(metadata, '$.unit_run')))
 			ELSE CASE WHEN json_valid(?) THEN json_remove(?, '$.unit_run') ELSE ? END END,
- COALESCE((SELECT json_object('workstream_id',canonical_id,'dispatch_workstream',json_object('key',logical_key,'id',canonical_id,'state',state,'last_error',last_error)) FROM dispatch_workstreams WHERE task_id=tasks.id AND active=1),'{}'))`)
-		args = append(args, *u.Metadata, *u.Metadata, *u.Metadata, *u.Metadata, *u.Metadata)
+ COALESCE((SELECT json_object('workstream_id',CASE WHEN json_valid(?) AND COALESCE(json_extract(?,'$.workstream_id'),'') LIKE 'workstream:%' AND json_extract(?,'$.workstream_id')<>canonical_id THEN json_extract(?,'$.workstream_id') ELSE canonical_id END,'dispatch_workstream',json_object('key',logical_key,'id',canonical_id,'state',state,'last_error',last_error)) FROM dispatch_workstreams WHERE task_id=tasks.id AND active=1),'{}'))`)
+		args = append(args, *u.Metadata, *u.Metadata, *u.Metadata, *u.Metadata, *u.Metadata, *u.Metadata, *u.Metadata, *u.Metadata, *u.Metadata)
 	}
 	if u.UnitRun != nil {
 		setClauses = append(setClauses, "metadata = json_set(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, '$.unit_run', json_patch(json(?), COALESCE((SELECT json_object('workstream_id',canonical_id) FROM dispatch_workstreams WHERE task_id=tasks.id AND active=1 AND canonical_id<>''),'{}')))")
