@@ -27,6 +27,9 @@ type Security struct {
 	// verified callers; the Token / loopback rules below still decide
 	// admission for everyone else. Under enforce it alone decides.
 	Guard *auth.Guard
+	// LocalKeys, optional, is the named-key store behind the admin API
+	// (/api/identity/keys, /api/pair) and the audit log of what each key changed.
+	LocalKeys *LocalKeys
 }
 
 // WithSecurity installs the API's auth and origin policy. Like

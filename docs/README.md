@@ -9,6 +9,7 @@ Start with:
 
 - [overview.md](overview.md) — what Torque is and what it is not
 - [getting-started.md](getting-started.md) — how to run the server and MCP locally
+- [local-keys.md](local-keys.md) — Torque's own named API keys: mint, scope, revoke, attribution
 - [runtime.md](runtime.md) — storage, scheduler, executors, and feature flags
 - [unit-of-work.md](unit-of-work.md) — execution-plan contract and dispatching a task as a Tether team
 - [surfaces.md](surfaces.md) — the current HTTP and MCP surfaces at a high level

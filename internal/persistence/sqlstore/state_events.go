@@ -336,10 +336,19 @@ func (w *WriteTx) eventCorr(sp eventSpec) *runtimeevents.Corr {
 }
 
 // stateActor reports the caller only when a verified principal carries a mesh
-// URN as its id. Anything weaker is omitted: missing is allowed, wrong is not.
+// URN as its id (or is a named key, see below). Anything weaker is omitted: missing is allowed, wrong is not.
 func stateActor(ctx context.Context) *runtimeevents.Actor {
 	p, ok := auth.FromContext(ctx)
-	if !ok || !p.Verified || !strings.HasPrefix(p.ID, "msg://") {
+	if !ok || !p.Verified {
+		return nil
+	}
+	// A named key ("key:<id>", Substrate identity and Torque local keys) is
+	// reported by a stable URN built from its id; the name is not part of it
+	// (it can change, the id cannot). Anything else needs to be a URN already.
+	if id, isKey := strings.CutPrefix(p.ID, "key:"); isKey && id != "" && !strings.ContainsAny(id, "/,; \t\r\n") {
+		return &runtimeevents.Actor{URN: "msg://service/key/" + id, Kind: "service", Verified: "token"}
+	}
+	if !strings.HasPrefix(p.ID, "msg://") {
 		return nil
 	}
 	kind := p.Kind

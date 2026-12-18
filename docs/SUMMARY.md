@@ -6,6 +6,7 @@ Use these first:
 - [README.md](README.md)
 - [overview.md](overview.md)
 - [getting-started.md](getting-started.md)
+- [local-keys.md](local-keys.md)
 - [runtime.md](runtime.md)
 - [surfaces.md](surfaces.md)
 - [architecture/sqlite-concurrency-pattern.md](architecture/sqlite-concurrency-pattern.md)
