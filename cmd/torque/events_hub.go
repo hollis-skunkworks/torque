@@ -10,6 +10,7 @@ import (
 
 	"github.com/hollis-labs/libs/mesh/eventbus"
 	"github.com/hollis-labs/libs/mesh/eventbus/relay"
+	"github.com/hollis-labs/torque/internal/config"
 	"github.com/hollis-labs/torque/internal/hubrelay"
 	"github.com/hollis-labs/torque/internal/persistence/sqlstore"
 )
@@ -73,6 +74,67 @@ func startHubRelay(ctx context.Context, wg *sync.WaitGroup, store *sqlstore.Stor
 		defer cancel()
 		if err := pub.Close(closeCtx); err != nil {
 			log.Printf("[hub] close: %v", err)
+		}
+	}()
+}
+
+// startServiceRelay ships the same outbox to the shared Events service, as a
+// second target beside the legacy hub relay (which it does not touch). It has
+// its own client, spool and quarantine (<state dir>/events-service) and its
+// own cursor per outbox generation (events-relay:g<N>), so each target settles
+// at its own pace and one being down holds nothing back from the other.
+//
+// A consumer with no saved position starts at the outbox head, so switching it
+// on does not replay the retained outbox into the service; set
+// TORQUE_EVENTS_SERVICE_BACKFILL=1 to replay it (the service dedupes on the
+// event id). With no URL nothing starts.
+func startServiceRelay(ctx context.Context, wg *sync.WaitGroup, store *sqlstore.Store, stateDir string, cfg config.EventsConfig) {
+	if cfg.ServiceURL == "" {
+		return
+	}
+	meta, err := store.OutboxMeta(ctx)
+	if err != nil {
+		log.Printf("[events] outbox meta: %v", err)
+		return
+	}
+	dir := filepath.Join(stateDir, "events-service")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		log.Printf("[events] state dir: %v", err)
+		return
+	}
+	client, err := eventbus.New(eventbus.Config{
+		URL:       cfg.ServiceURL,
+		TokenFile: cfg.ServiceTokenFile,
+		SpoolDir:  dir,
+		OnError:   func(err error) { log.Printf("[events] client: %v", err) },
+	})
+	if err != nil {
+		log.Printf("[events] client: %v", err)
+		return
+	}
+	r, err := relay.New(relay.Config{
+		Source: hubrelay.Source{Store: store, OnGap: func(from, to int64) {
+			log.Printf("[events] outbox events %d..%d were trimmed before they were sent; resuming after %d", from, to, to)
+		}},
+		Cursor:    hubrelay.Cursor{Store: store, Consumer: hubrelay.ConsumerFor("events", meta.Generation), FromHead: !cfg.ServiceBackfill},
+		Deliverer: client,
+		OnError:   func(err error) { log.Printf("[events] relay: %v", err) },
+	})
+	if err != nil {
+		log.Printf("[events] relay: %v", err)
+		return
+	}
+	log.Printf("[events] relaying the event outbox (generation %d) to the Events service", meta.Generation)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := r.Run(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("[events] relay stopped: %v", err)
+		}
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := client.Close(closeCtx); err != nil {
+			log.Printf("[events] close: %v", err)
 		}
 	}()
 }

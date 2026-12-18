@@ -56,6 +56,15 @@ type EventsConfig struct {
 	// token file, HOLLIS_AUTH_TOKEN_FILE_TORQUE) in the environment; without a
 	// URL it does nothing.
 	HubRelay bool
+	// ServiceURL, from TORQUE_EVENTS_SERVICE_URL, ships the same outbox to the
+	// shared Events service (a second target next to the legacy hub relay,
+	// which is unchanged). ServiceTokenFile (TORQUE_EVENTS_SERVICE_TOKEN_FILE)
+	// holds its named API key and is re-read on every request. A new consumer
+	// starts at the outbox head unless ServiceBackfill
+	// (TORQUE_EVENTS_SERVICE_BACKFILL=1) asks for the whole retained outbox.
+	ServiceURL       string
+	ServiceTokenFile string
+	ServiceBackfill  bool
 }
 
 // ResolveLayout resolves Torque's on-disk layout via go-apppaths in the
@@ -279,7 +288,12 @@ func Load() (*Config, error) {
 			ScanIntervalSeconds:      envInt("TORQUE_STUCK_SCAN_SECONDS", 60),
 			PostProbeCooldownSeconds: envInt("TORQUE_STUCK_POST_PROBE_COOLDOWN_SECONDS", 300),
 		},
-		Events: EventsConfig{HubRelay: envBool("TORQUE_EVENTS_HUB", false)},
+		Events: EventsConfig{
+			HubRelay:         envBool("TORQUE_EVENTS_HUB", false),
+			ServiceURL:       strings.TrimSpace(os.Getenv("TORQUE_EVENTS_SERVICE_URL")),
+			ServiceTokenFile: strings.TrimSpace(os.Getenv("TORQUE_EVENTS_SERVICE_TOKEN_FILE")),
+			ServiceBackfill:  envBool("TORQUE_EVENTS_SERVICE_BACKFILL", false),
+		},
 	}
 	return cfg, nil
 }

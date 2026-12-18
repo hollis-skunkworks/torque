@@ -189,3 +189,55 @@ func TestRelayShipsTheOutboxOnceAndResumesAfterARestart(t *testing.T) {
 	}
 	assert.Equal(t, want, hub.seen(), "every event once, in order, none repeated after the restart")
 }
+
+// A second target has its own cursor, and a consumer with no saved position can start at the head so that
+// switching it on does not replay the retained outbox.
+func TestSecondTargetCursorIsSeparateAndCanStartAtTheHead(t *testing.T) {
+	store := sqlitetest.OpenStore(t)
+	newTasks(t, store, "CW-HUB-7", "CW-HUB-8")
+	head, err := store.OutboxHead(t.Context())
+	require.NoError(t, err)
+	require.Positive(t, head)
+
+	assert.NotEqual(t, hubrelay.Consumer(5), hubrelay.ConsumerFor("events", 5))
+	legacy := hubrelay.Cursor{Store: store, Consumer: hubrelay.Consumer(5)}
+	require.NoError(t, legacy.Save(t.Context(), 1))
+
+	events := hubrelay.Cursor{Store: store, Consumer: hubrelay.ConsumerFor("events", 5), FromHead: true}
+	got, err := events.Load(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, head, got, "a new consumer starts at the head")
+	got, _ = legacy.Load(t.Context())
+	assert.EqualValues(t, 1, got, "the legacy cursor is untouched")
+
+	// it is saved, so a restart resumes there, and later events are still ahead of it
+	require.NoError(t, store.TransitionTask("CW-HUB-7", "review"))
+	got, _ = events.Load(t.Context())
+	assert.Equal(t, head, got)
+	rest, err := hubrelay.Source{Store: store}.After(t.Context(), got, 10)
+	require.NoError(t, err)
+	assert.Len(t, rest, 1)
+
+	// without FromHead (backfill) a new consumer starts at the beginning
+	back := hubrelay.Cursor{Store: store, Consumer: hubrelay.ConsumerFor("backfill", 5)}
+	got, _ = back.Load(t.Context())
+	assert.EqualValues(t, 0, got)
+}
+
+// Starting at the head is decided once and remembered: events that pile up after a first start, before anything
+// has been settled, are not skipped by a restart.
+func TestHeadStartIsRememberedEvenWhenTheOutboxWasEmpty(t *testing.T) {
+	store := sqlitetest.OpenStore(t)
+	c := hubrelay.Cursor{Store: store, Consumer: hubrelay.ConsumerFor("events", 9), FromHead: true}
+	got, err := c.Load(t.Context())
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, got)
+
+	newTasks(t, store, "CW-HUB-9") // arrives while the hub is unreachable: nothing settled, nothing saved
+	got, err = c.Load(t.Context()) // a restart
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, got, "the unsent events are still ahead of the cursor")
+	rest, err := hubrelay.Source{Store: store}.After(t.Context(), got, 10)
+	require.NoError(t, err)
+	assert.NotEmpty(t, rest)
+}

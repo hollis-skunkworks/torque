@@ -22,6 +22,7 @@ type Store interface {
 	OutboxHead(ctx context.Context) (int64, error)
 	OutboxAfter(ctx context.Context, after int64, limit int) ([]sqlstore.OutboxEvent, error)
 	OutboxCursorLoad(ctx context.Context, consumer string) (int64, error)
+	OutboxCursorFind(ctx context.Context, consumer string) (int64, bool, error)
 	OutboxCursorSave(ctx context.Context, consumer string, seq int64) error
 }
 
@@ -89,17 +90,43 @@ func (s Source) Head(ctx context.Context) (int64, error) { return s.Store.Outbox
 // so the relay starts that generation from its beginning.
 func Consumer(generation int64) string { return fmt.Sprintf("hub-relay:g%d", generation) }
 
+// ConsumerFor names the cursor of another relay target (for example the shared
+// Events service) for an outbox generation. It never collides with [Consumer].
+func ConsumerFor(target string, generation int64) string {
+	return fmt.Sprintf("%s-relay:g%d", target, generation)
+}
+
 // Cursor keeps the relay's position in event_outbox_cursors.
 type Cursor struct {
 	Store    Store
 	Consumer string
+	// FromHead starts a consumer that has no saved position at the outbox head
+	// (new events only) instead of the beginning of the retained outbox.
+	FromHead bool
 }
 
 var _ relay.Cursor = Cursor{}
 
 // Load implements relay.Cursor.
 func (c Cursor) Load(ctx context.Context) (int64, error) {
-	return c.Store.OutboxCursorLoad(ctx, c.Consumer)
+	if !c.FromHead {
+		return c.Store.OutboxCursorLoad(ctx, c.Consumer)
+	}
+	last, found, err := c.Store.OutboxCursorFind(ctx, c.Consumer)
+	if err != nil || found {
+		return last, err
+	}
+	// First start of this consumer for this generation: begin at the head, and
+	// write that down (even when it is 0) so a restart before anything was
+	// settled resumes there instead of skipping what had piled up since.
+	head, err := c.Store.OutboxHead(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if err := c.Store.OutboxCursorSave(ctx, c.Consumer, head); err != nil {
+		return 0, err
+	}
+	return head, nil
 }
 
 // Save implements relay.Cursor.

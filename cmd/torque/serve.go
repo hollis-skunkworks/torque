@@ -582,6 +582,7 @@ func runServe(ctx context.Context, ln net.Listener, sec httpserver.Security) err
 		if cfg.Events.HubRelay {
 			startHubRelay(runCtx, &wg, store, cfg.StateDir)
 		}
+		startServiceRelay(runCtx, &wg, store, cfg.StateDir, cfg.Events)
 	}
 	go func() {
 		defer wg.Done()
