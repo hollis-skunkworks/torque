@@ -107,6 +107,7 @@ refused. Browser origins other than loopback ones must be allowed with
 			}
 			guard := a.Guard
 			sec.Guard = guard
+			sec.LocalKeys = a.LocalKeys
 			log.Printf("[serve] %s", guard.Status())
 			go a.Watch(ctx, filepath.Join(cfg.ConfigDir, httpserver.AuthFileName), 0, slog.New(slog.NewTextHandler(os.Stderr, nil)))
 

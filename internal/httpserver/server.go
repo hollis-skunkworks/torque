@@ -37,8 +37,10 @@ type Server struct {
 	// security is the /api auth and browser-origin policy. The zero value
 	// is the loopback default. Set via WithSecurity.
 	security Security
-	version  string
-	commit   string
+	// pairLimit throttles failed POST /api/pair redemptions per address.
+	pairLimit pairLimiter
+	version   string
+	commit    string
 }
 
 // New constructs an HTTP server with routes registered.
@@ -119,12 +121,32 @@ func (s *Server) routes() {
 	r.Group(func(r chi.Router) {
 		r.Use(s.corsMiddleware)
 		r.Use(s.requireToken)
+		r.Use(s.auditLocalKey)
 		r.Handle("/mcp", http.HandlerFunc(s.serveMCP))
+	})
+
+	// Named keys: the Substrate identity contract (see localkeys.go). Pairing
+	// redemption is public (the one-use code is the credential); the rest
+	// needs a bearer holding torque.admin.
+	r.Group(func(r chi.Router) {
+		r.Use(s.corsMiddleware)
+		r.Post("/api/pair", s.pair)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(s.corsMiddleware)
+		r.Use(s.requireToken)
+		r.Use(s.auditLocalKey)
+		r.Get("/api/identity/keys", s.listLocalKeys)
+		r.Post("/api/identity/keys", s.createLocalKey)
+		r.Delete("/api/identity/keys/{id}", s.revokeLocalKey)
+		r.Post("/api/identity/keys/{id}/rotate", s.rotateLocalKey)
+		r.Post("/api/identity/pairing-codes", s.createPairingCode)
 	})
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Use(s.corsMiddleware)
 		r.Use(s.requireToken)
+		r.Use(s.auditLocalKey)
 		r.Use(stampHTTPTrigger)
 		r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "API route not found")

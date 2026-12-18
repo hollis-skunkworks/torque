@@ -265,6 +265,7 @@ func StartAuth(ctx context.Context, configDir string, getenv func(string) string
 		return nil, file, fmt.Errorf("auth: %w", err)
 	}
 	cfg.StaticToken, cfg.Addr, cfg.Logger = staticToken, addr, logger
+	cfg.LocalKeysFile = LocalKeysPath(configDir, getenv)
 	a, err = NewAuth(ctx, cfg)
 	if err != nil {
 		if file != "" {

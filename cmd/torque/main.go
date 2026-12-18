@@ -32,6 +32,7 @@ func main() {
 	root.AddCommand(newProfilesCmd())
 	root.AddCommand(pathCmd())
 	root.AddCommand(serveCmd())
+	root.AddCommand(authKeyCmd())
 	root.AddCommand(costBackfillCmd())
 	root.AddCommand(workstreamLinkCmd())
 	root.AddCommand(aarCmd())

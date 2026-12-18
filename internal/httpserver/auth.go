@@ -50,6 +50,10 @@ type AuthConfig struct {
 	// StaticToken is the legacy TORQUE_API_TOKEN. It is registered as an
 	// API-key principal with torque.* so it keeps working under enforce.
 	StaticToken string
+	// LocalKeysFile is the provider-owned named-key store (see LocalKeysFileName).
+	// Empty disables local keys. The store is read on every request when it
+	// changes, so mint and revoke need no reload.
+	LocalKeysFile string
 	// Addr is the listen address. It does not change how Torque starts (the
 	// token-gated non-loopback rule in ValidateBind still governs startup), but
 	// a reload may not relax the mode (enforce -> permissive/off, permissive ->
@@ -86,6 +90,9 @@ const reloadFetchTimeout = 10 * time.Second
 // the whole generation.
 type Auth struct {
 	Guard *auth.Guard
+	// LocalKeys is the named-key store behind the chain's local-key verifier
+	// (nil when no store is configured). The admin API mints and revokes through it.
+	LocalKeys *LocalKeys
 
 	base   context.Context
 	static string // TORQUE_API_TOKEN / --token: a startup input, kept across reloads
@@ -159,6 +166,9 @@ func NewAuth(ctx context.Context, c AuthConfig) (*Auth, error) {
 		lg = slog.Default()
 	}
 	a := &Auth{base: ctx, static: c.StaticToken, addr: c.Addr, scopes: scopeTable(), log: lg, admits: newAdmitLog(lg)}
+	if c.LocalKeysFile != "" {
+		a.LocalKeys = NewLocalKeys(c.LocalKeysFile, lg)
+	}
 	gen, err := a.build(c, nil)
 	if err != nil {
 		return nil, err
@@ -257,7 +267,7 @@ func resolveMode(c AuthConfig) (auth.Mode, error) {
 // Anything build starts is stopped again if build fails.
 //
 // The chain is: the primary issuer (jwt: block), then each additional issuer,
-// then the static token. Every JWT verifier is wrapped so it only sees tokens
+// then the provider's own local keys, then the static token. Every JWT verifier is wrapped so it only sees tokens
 // whose "iss" names its issuer, and so each admission is attributed in the log.
 func (a *Auth) build(c AuthConfig, prev *generation) (*generation, error) {
 	mode, err := resolveMode(c)
@@ -297,6 +307,9 @@ func (a *Auth) build(c AuthConfig, prev *generation) (*generation, error) {
 			return nil, fmt.Errorf("auth: additional_issuers[%d] (%s): %w", i, ic.Issuer, err)
 		}
 		vs = append(vs, v)
+	}
+	if a.LocalKeys != nil {
+		vs = append(vs, admitting{name: "local-key", log: a.admits, v: a.LocalKeys})
 	}
 	if a.static != "" {
 		vs = append(vs, admitting{name: "static-token", log: a.admits, v: auth.NewAPIKeyVerifier(auth.APIKey{
@@ -427,4 +440,9 @@ var executionRoutes = []struct{ method, pattern, scope string }{
 	{"POST", "/api/v1/sessions/{id}/stop", mcpscopes.Admin},      // torque_session_stop
 	{"POST", "/api/v1/sessions/{id}/resume", mcpscopes.Admin},    // torque_session_resume
 	{"POST", "/api/v1/plans/{id}/start", mcpscopes.Admin},        // torque_plan_start
+	{"GET", "/api/identity/keys", mcpscopes.Admin},               // named keys (localkeys.go)
+	{"POST", "/api/identity/keys", mcpscopes.Admin},              //
+	{"DELETE", "/api/identity/keys/{id}", mcpscopes.Admin},       //
+	{"POST", "/api/identity/keys/{id}/rotate", mcpscopes.Admin},  //
+	{"POST", "/api/identity/pairing-codes", mcpscopes.Admin},     //
 }
