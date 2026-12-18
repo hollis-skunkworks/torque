@@ -22,6 +22,7 @@ type Store interface {
 	OutboxHead(ctx context.Context) (int64, error)
 	OutboxAfter(ctx context.Context, after int64, limit int) ([]sqlstore.OutboxEvent, error)
 	OutboxCursorLoad(ctx context.Context, consumer string) (int64, error)
+	OutboxCursorFind(ctx context.Context, consumer string) (int64, bool, error)
 	OutboxCursorSave(ctx context.Context, consumer string, seq int64) error
 }
 
@@ -108,12 +109,18 @@ var _ relay.Cursor = Cursor{}
 
 // Load implements relay.Cursor.
 func (c Cursor) Load(ctx context.Context) (int64, error) {
-	last, err := c.Store.OutboxCursorLoad(ctx, c.Consumer)
-	if err != nil || last != 0 || !c.FromHead {
+	if !c.FromHead {
+		return c.Store.OutboxCursorLoad(ctx, c.Consumer)
+	}
+	last, found, err := c.Store.OutboxCursorFind(ctx, c.Consumer)
+	if err != nil || found {
 		return last, err
 	}
+	// First start of this consumer for this generation: begin at the head, and
+	// write that down (even when it is 0) so a restart before anything was
+	// settled resumes there instead of skipping what had piled up since.
 	head, err := c.Store.OutboxHead(ctx)
-	if err != nil || head == 0 {
+	if err != nil {
 		return 0, err
 	}
 	if err := c.Store.OutboxCursorSave(ctx, c.Consumer, head); err != nil {

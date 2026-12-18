@@ -23,6 +23,20 @@ func (s *Store) OutboxCursorLoad(ctx context.Context, consumer string) (int64, e
 	return last, nil
 }
 
+// OutboxCursorFind is OutboxCursorLoad that also says whether the consumer has a
+// saved position at all (a saved 0 is a position; no row is not).
+func (s *Store) OutboxCursorFind(ctx context.Context, consumer string) (last int64, found bool, err error) {
+	err = s.ReadDB().QueryRowContext(ctx,
+		`SELECT last_seq FROM event_outbox_cursors WHERE consumer = ?`, consumer).Scan(&last)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("outbox cursor %q: %w", consumer, err)
+	}
+	return last, true, nil
+}
+
 // OutboxCursorSave records that a named consumer has settled everything up to
 // and including seq. It never moves a cursor backwards.
 func (s *Store) OutboxCursorSave(ctx context.Context, consumer string, seq int64) error {

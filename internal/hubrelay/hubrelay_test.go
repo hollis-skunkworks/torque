@@ -223,3 +223,21 @@ func TestSecondTargetCursorIsSeparateAndCanStartAtTheHead(t *testing.T) {
 	got, _ = back.Load(t.Context())
 	assert.EqualValues(t, 0, got)
 }
+
+// Starting at the head is decided once and remembered: events that pile up after a first start, before anything
+// has been settled, are not skipped by a restart.
+func TestHeadStartIsRememberedEvenWhenTheOutboxWasEmpty(t *testing.T) {
+	store := sqlitetest.OpenStore(t)
+	c := hubrelay.Cursor{Store: store, Consumer: hubrelay.ConsumerFor("events", 9), FromHead: true}
+	got, err := c.Load(t.Context())
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, got)
+
+	newTasks(t, store, "CW-HUB-9") // arrives while the hub is unreachable: nothing settled, nothing saved
+	got, err = c.Load(t.Context()) // a restart
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, got, "the unsent events are still ahead of the cursor")
+	rest, err := hubrelay.Source{Store: store}.After(t.Context(), got, 10)
+	require.NoError(t, err)
+	assert.NotEmpty(t, rest)
+}
