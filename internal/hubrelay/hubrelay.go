@@ -89,17 +89,37 @@ func (s Source) Head(ctx context.Context) (int64, error) { return s.Store.Outbox
 // so the relay starts that generation from its beginning.
 func Consumer(generation int64) string { return fmt.Sprintf("hub-relay:g%d", generation) }
 
+// ConsumerFor names the cursor of another relay target (for example the shared
+// Events service) for an outbox generation. It never collides with [Consumer].
+func ConsumerFor(target string, generation int64) string {
+	return fmt.Sprintf("%s-relay:g%d", target, generation)
+}
+
 // Cursor keeps the relay's position in event_outbox_cursors.
 type Cursor struct {
 	Store    Store
 	Consumer string
+	// FromHead starts a consumer that has no saved position at the outbox head
+	// (new events only) instead of the beginning of the retained outbox.
+	FromHead bool
 }
 
 var _ relay.Cursor = Cursor{}
 
 // Load implements relay.Cursor.
 func (c Cursor) Load(ctx context.Context) (int64, error) {
-	return c.Store.OutboxCursorLoad(ctx, c.Consumer)
+	last, err := c.Store.OutboxCursorLoad(ctx, c.Consumer)
+	if err != nil || last != 0 || !c.FromHead {
+		return last, err
+	}
+	head, err := c.Store.OutboxHead(ctx)
+	if err != nil || head == 0 {
+		return 0, err
+	}
+	if err := c.Store.OutboxCursorSave(ctx, c.Consumer, head); err != nil {
+		return 0, err
+	}
+	return head, nil
 }
 
 // Save implements relay.Cursor.
