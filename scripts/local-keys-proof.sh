@@ -92,9 +92,20 @@ CODE=$(tq auth-key pair-code tachyon-v2@home-laptop --code-ttl 5m 2>/dev/null)
 check "pairing code shape" 1 "$(printf %s "$CODE" | grep -c '^pair_')"
 check "redeem needs no credential" 201 "$(code -X POST -H 'Content-Type: application/json' -d "{\"code\":\"$CODE\"}" $URL/api/pair)"
 KEY2VAL=$(python3 -I -c 'import json;print(json.load(open("'"$EV"'/last.json"))["key"])')
+KEY2ID=$(python3 -I -c 'import json;print(json.load(open("'"$EV"'/last.json"))["credential"]["id"])')
 check "paired key works" 200 "$(code -H "Authorization: Bearer $KEY2VAL" $URL/api/v1/tasks/$ID)"
 check "second redeem of the same code" 401 "$(code -X POST -H 'Content-Type: application/json' -d "{\"code\":\"$CODE\"}" $URL/api/pair)"
 check "old (revoked) key still dead" 401 "$(code -H "$AUTH" $URL/api/v1/tasks/$ID)"
+say "## rotation with an overlap: successor works, old one works until the overlap ends or it is revoked"
+check "rotate by API" 201 "$(code -X POST -H "Authorization: Bearer $KEY2VAL" -H 'Content-Type: application/json' -d '{"overlap_minutes":5}' $URL/api/identity/keys/$KEY2ID/rotate)"
+NEWKEY=$(python3 -I -c 'import json;print(json.load(open("'"$EV"'/last.json"))["key"])')
+check "successor works" 200 "$(code -H "Authorization: Bearer $NEWKEY" $URL/api/v1/tasks/$ID)"
+check "predecessor still works during the overlap" 200 "$(code -H "Authorization: Bearer $KEY2VAL" $URL/api/v1/tasks/$ID)"
+check "rotating it again is refused (already rotated)" 409 "$(code -X POST -H "Authorization: Bearer $NEWKEY" -H 'Content-Type: application/json' -d '{}' $URL/api/identity/keys/$KEY2ID/rotate)"
+NR=$EV/narrow2.key; rm -f "$NR"; NRID=$(tq auth-key list | awk '$2=="narrow-rw"&&$3=="active"{print $1}' | head -1)
+tq auth-key rotate "$NRID" --overlap 5m --out "$NR" >> "$LOG" 2>&1
+check "CLI rotate: successor works" 200 "$(code -H "Authorization: Bearer $(cat "$NR")" $URL/api/v1/tasks)"
+check "CLI rotate: predecessor works during overlap" 200 "$(code -H "Authorization: Bearer $(cat "$RW")" $URL/api/v1/tasks)"
 say "## headless provisioning through the API by a key holding torque.admin"
 check "create via API" 201 "$(code -X POST -H "Authorization: Bearer $KEY2VAL" -H 'Content-Type: application/json' -d '{"name":"ops-session-close","scopes":["torque.read","torque.write"]}' $URL/api/identity/keys)"
 OPS=$(python3 -I -c 'import json;print(json.load(open("'"$EV"'/last.json"))["key"])'); OPSID=$(python3 -I -c 'import json;print(json.load(open("'"$EV"'/last.json"))["credential"]["id"])')

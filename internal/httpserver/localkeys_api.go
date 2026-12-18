@@ -141,6 +141,47 @@ func (s *Server) revokeLocalKey(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) rotateLocalKey(w http.ResponseWriter, r *http.Request) {
+	ks := s.keyStore(w)
+	if ks == nil {
+		return
+	}
+	p, _, ok := adminCaller(r)
+	if !ok {
+		writeError(w, http.StatusForbidden, "managing keys needs torque.admin")
+		return
+	}
+	var in struct {
+		OverlapMinutes int `json:"overlap_minutes"`
+	}
+	if r.ContentLength != 0 {
+		if err := readJSON(r, &in); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON")
+			return
+		}
+	}
+	if in.OverlapMinutes < 0 || time.Duration(in.OverlapMinutes)*time.Minute > MaxRotateOverlap {
+		writeError(w, http.StatusBadRequest, "overlap_minutes is 0 (the old key stays until revoked) to 527040 (366 days)")
+		return
+	}
+	var ceiling *auth.Principal
+	if p.Verified {
+		ceiling = &p
+	}
+	key, succ, pred, err := ks.Rotate(chi.URLParam(r, "id"), time.Duration(in.OverlapMinutes)*time.Minute, ceiling)
+	switch {
+	case errors.Is(err, ErrLocalKeyNotFound):
+		writeError(w, http.StatusNotFound, "not found")
+	case errors.Is(err, ErrKeyNotLive):
+		writeError(w, http.StatusConflict, ErrKeyNotLive.Error())
+	case err != nil:
+		writeError(w, http.StatusBadRequest, err.Error())
+	default:
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusCreated, map[string]any{"key": key, "credential": succ, "replaced": pred})
+	}
+}
+
 func (s *Server) createPairingCode(w http.ResponseWriter, r *http.Request) {
 	ks := s.keyStore(w)
 	if ks == nil {

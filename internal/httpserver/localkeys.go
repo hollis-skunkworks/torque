@@ -69,7 +69,12 @@ var DefaultLocalKeyScopes = []string{AuthApp + ".read", AuthApp + ".write", Auth
 var (
 	ErrLocalKeyNotFound = errors.New("local key not found")
 	ErrPairCodeInvalid  = errors.New("the pairing code is not valid")
+	// ErrKeyNotLive is rotating a key that is revoked, expired or already rotated.
+	ErrKeyNotLive = errors.New("the key is revoked, expired or already rotated")
 )
+
+// MaxRotateOverlap is the longest overlap a rotation may ask for.
+const MaxRotateOverlap = 366 * 24 * time.Hour
 
 // LocalKey is one stored credential. The JSON field names of the exported
 // subset match Substrate's Credential, so management clients need no special case.
@@ -82,7 +87,12 @@ type LocalKey struct {
 	CreatedAt  time.Time `json:"created_at"`
 	ExpiresAt  time.Time `json:"expires_at,omitzero"`
 	LastUsedAt time.Time `json:"last_used_at,omitzero"` // not maintained: the audit log records use
-	Note       string    `json:"note,omitempty"`
+	// Replaces is the key this one succeeded by rotation; RotatedAt is set on the
+	// predecessor when it was rotated (its ExpiresAt is then the end of the
+	// overlap, or unchanged when the overlap is 0: it lives until revoked).
+	Replaces  string    `json:"replaces,omitempty"`
+	RotatedAt time.Time `json:"rotated_at,omitzero"`
+	Note      string    `json:"note,omitempty"`
 
 	// RevokedAt is set by Revoke. The record stays (the audit trail reads it);
 	// the management API lists only active keys.
@@ -423,6 +433,61 @@ func (s *LocalKeys) Redeem(code string) (key string, k LocalKey, err error) {
 	}
 	k.Hash = ""
 	return key, k, nil
+}
+
+// Rotate replaces the live key id with a successor of the same name, scopes and
+// creator and returns the successor's key (shown once), the successor and the
+// predecessor. The predecessor stays valid for overlap (0: until it is revoked),
+// so the caller can switch without a gap. ceiling, when set, is the rotating
+// caller: it must hold every scope of the key (a rotation cannot widen anyone).
+func (s *LocalKeys) Rotate(id string, overlap time.Duration, ceiling *auth.Principal) (key string, succ, pred LocalKey, err error) {
+	if overlap < 0 || overlap > MaxRotateOverlap {
+		return "", LocalKey{}, LocalKey{}, errors.New("overlap must be between 0 and 366 days")
+	}
+	err = s.update(func(f *localKeyFile) error {
+		idx := -1
+		for i, k := range f.Keys {
+			if k.ID == id {
+				idx = i
+			}
+		}
+		if idx < 0 {
+			return fmt.Errorf("%w: %q", ErrLocalKeyNotFound, id)
+		}
+		p := &f.Keys[idx]
+		now := s.now().UTC().Truncate(time.Second)
+		if !p.Active(now) || !p.RotatedAt.IsZero() {
+			return ErrKeyNotLive
+		}
+		if _, err := grantable(p.Scopes, ceiling); err != nil {
+			return err
+		}
+		var ttl time.Duration
+		if !p.ExpiresAt.IsZero() {
+			ttl = p.ExpiresAt.Sub(p.CreatedAt)
+		}
+		var e error
+		key, succ, e = s.mintInto(f, p.Name, p.Scopes, p.Audiences, p.Note, p.CreatedBy, ttl)
+		if e != nil {
+			return e
+		}
+		f.Keys[len(f.Keys)-1].Replaces = p.ID
+		succ.Replaces = p.ID
+		p = &f.Keys[idx] // the slice may have grown
+		p.RotatedAt = now
+		if overlap > 0 {
+			if end := now.Add(overlap); p.ExpiresAt.IsZero() || end.Before(p.ExpiresAt) {
+				p.ExpiresAt = end
+			}
+		}
+		pred = *p
+		return nil
+	})
+	if err != nil {
+		return "", LocalKey{}, LocalKey{}, err
+	}
+	succ.Hash, pred.Hash = "", ""
+	return key, succ, pred, nil
 }
 
 // Revoke marks the key with this id (or, failing that, the one active key with

@@ -31,7 +31,7 @@ func authKeyCmd() *cobra.Command {
 			"The same operations are served as /api/identity/keys, /api/identity/pairing-codes and\n" +
 			"/api/pair for headless and browser-led setup.",
 	}
-	root.AddCommand(authKeyCreate(), authKeyPairCode(), authKeyList(), authKeyRevoke())
+	root.AddCommand(authKeyCreate(), authKeyPairCode(), authKeyRotate(), authKeyList(), authKeyRevoke())
 	return root
 }
 
@@ -144,6 +144,65 @@ func authKeyPairCode() *cobra.Command {
 	c.Flags().StringSliceVar(&scopes, "scopes", nil, "scopes the paired key will hold (default: the full torque set)")
 	c.Flags().DurationVar(&codeTTL, "code-ttl", 0, "how long the code can be redeemed (default 10m)")
 	c.Flags().DurationVar(&keyTTL, "ttl", 0, "expire the paired key after this long (default never)")
+	return c
+}
+
+func authKeyRotate() *cobra.Command {
+	var (
+		overlap time.Duration
+		out     string
+	)
+	c := &cobra.Command{
+		Use:   "rotate <id>",
+		Short: "Replace a key with a successor of the same name and scopes; the old key lives for --overlap",
+		Long: "The successor's key goes to --out (new 0600 file) or stdout. The old key keeps working for\n" +
+			"--overlap (default 0: until you revoke it), so the caller can switch without a gap.",
+		Args:         cobra.ExactArgs(1),
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ks, err := openKeys()
+			if err != nil {
+				return err
+			}
+			var f *os.File
+			if out != "" {
+				if f, err = os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err != nil { // #nosec G304
+					return fmt.Errorf("write %s: %w", out, err)
+				}
+			}
+			key, succ, pred, err := ks.Rotate(args[0], overlap, nil)
+			if err != nil {
+				if f != nil {
+					_ = f.Close()
+					_ = os.Remove(out)
+				}
+				return err
+			}
+			if f != nil {
+				_, werr := io.WriteString(f, key+"\n")
+				if cerr := f.Close(); werr == nil {
+					werr = cerr
+				}
+				if werr != nil {
+					_ = os.Remove(out)
+					_, _ = ks.Revoke(succ.ID)
+					return fmt.Errorf("write %s: %w (the successor %s was revoked again)", out, werr, succ.ID)
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "key %s replaces %s (%s), written to %s\n", succ.ID, pred.ID, succ.Name, out)
+			} else {
+				fmt.Fprintln(cmd.OutOrStdout(), key)
+				fmt.Fprintf(cmd.ErrOrStderr(), "key %s replaces %s (%s): shown once\n", succ.ID, pred.ID, succ.Name)
+			}
+			if overlap > 0 {
+				fmt.Fprintf(cmd.ErrOrStderr(), "%s stops working at %s\n", pred.ID, pred.ExpiresAt.Format(time.RFC3339))
+			} else {
+				fmt.Fprintf(cmd.ErrOrStderr(), "%s keeps working until you revoke it: torque auth-key revoke %s\n", pred.ID, pred.ID)
+			}
+			return nil
+		},
+	}
+	c.Flags().DurationVar(&overlap, "overlap", 0, "how long the old key keeps working (default: until revoked)")
+	c.Flags().StringVar(&out, "out", "", "write the new key to this new 0600 file instead of stdout")
 	return c
 }
 

@@ -139,6 +139,7 @@ func (s *Server) routes() {
 		r.Get("/api/identity/keys", s.listLocalKeys)
 		r.Post("/api/identity/keys", s.createLocalKey)
 		r.Delete("/api/identity/keys/{id}", s.revokeLocalKey)
+		r.Post("/api/identity/keys/{id}/rotate", s.rotateLocalKey)
 		r.Post("/api/identity/pairing-codes", s.createPairingCode)
 	})
 

@@ -353,3 +353,56 @@ func TestLocalKeyNameAndScopeValidation(t *testing.T) {
 	_, _, err := ks.Mint(httpserver.MintOpts{Name: "ok", Scopes: []string{"warden.admin"}})
 	assert.Error(t, err, "foreign scope")
 }
+
+func TestLocalKeyRotationWithOverlap(t *testing.T) {
+	ks, ts, _ := newKeyServer(t)
+	admin, adminK := mint(t, ks, "setup-agent")
+	old, oldK := mint(t, ks, "app", "torque.read", "torque.write")
+
+	resp := doJSON(t, "POST", ts.URL+"/api/identity/keys/"+oldK.ID+"/rotate", `{"overlap_minutes":5}`, bearerH(admin))
+	body := bodyOf(t, resp)
+	require.Equal(t, http.StatusCreated, resp.StatusCode, body)
+	var got struct {
+		Key        string              `json:"key"`
+		Credential httpserver.LocalKey `json:"credential"`
+		Replaced   httpserver.LocalKey `json:"replaced"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &got))
+	assert.True(t, strings.HasPrefix(got.Key, "key_"))
+	assert.Equal(t, "app", got.Credential.Name)
+	assert.Equal(t, []string{"torque.read", "torque.write"}, got.Credential.Scopes, "the successor inherits scopes; it is never wider")
+	assert.Equal(t, oldK.ID, got.Credential.Replaces)
+	assert.Equal(t, oldK.ID, got.Replaced.ID)
+	assert.WithinDuration(t, time.Now().Add(5*time.Minute), got.Replaced.ExpiresAt, 10*time.Second, "the old key ends with the overlap")
+	assert.Equal(t, http.StatusOK, listTasks(t, ts, old), "overlap: both work")
+	assert.Equal(t, http.StatusOK, listTasks(t, ts, got.Key))
+
+	resp = doJSON(t, "POST", ts.URL+"/api/identity/keys/"+oldK.ID+"/rotate", `{}`, bearerH(admin))
+	assert.Equal(t, http.StatusConflict, resp.StatusCode, "already rotated")
+	resp = doJSON(t, "POST", ts.URL+"/api/identity/keys/k_nope/rotate", `{}`, bearerH(admin))
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	resp = doJSON(t, "POST", ts.URL+"/api/identity/keys/"+got.Credential.ID+"/rotate", `{"overlap_minutes":-1}`, bearerH(admin))
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	rw, _ := mint(t, ks, "writer", "torque.read", "torque.write")
+	resp = doJSON(t, "POST", ts.URL+"/api/identity/keys/"+got.Credential.ID+"/rotate", `{}`, bearerH(rw))
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "rotation needs torque.admin")
+
+	// overlap 0: the old key lives until revoked; revoking it leaves the successor.
+	_, succ2, pred2, err := ks.Rotate(got.Credential.ID, 0, nil)
+	require.NoError(t, err)
+	assert.True(t, pred2.ExpiresAt.IsZero())
+	assert.Equal(t, http.StatusOK, listTasks(t, ts, got.Key))
+	_, err = ks.Revoke(got.Credential.ID)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusUnauthorized, listTasks(t, ts, got.Key))
+	_ = succ2
+	_ = adminK
+}
+
+func TestRotationCannotWidenTheCaller(t *testing.T) {
+	ks, _, _ := newKeyServer(t)
+	_, k := mint(t, ks, "wide") // full set
+	narrow := auth.Principal{Verified: true, ID: "key:k_x", Scopes: []string{"torque.admin"}}
+	_, _, _, err := ks.Rotate(k.ID, 0, &narrow)
+	assert.Error(t, err, "a caller that lacks the key's scopes cannot rotate it into a successor that has them")
+}

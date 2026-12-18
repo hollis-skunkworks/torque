@@ -86,9 +86,15 @@ Under `enforce` with no static token and no `auth.yaml` issuer, only local keys
 still decide admission for everyone else; a verified local key is admitted by its
 scopes either way. `/api/identity/*` checks `torque.admin` itself in every mode.
 
-Not here yet: `POST /api/identity/keys/{id}/rotate` with an overlap window (mint
-the new key, switch the caller, revoke the old one), a browser pairing page, and
-`last_used_at`.
+## Rotation
+
+`POST /api/identity/keys/{id}/rotate` `{overlap_minutes}` (or `torque auth-key rotate <id> --overlap 10m --out FILE`)
+returns `201 {key, credential, replaced}`: a successor with the same name, scopes and creator (a caller
+must hold the key's scopes to rotate it, so rotation never widens anyone). The old key keeps working for the overlap
+(0 = until revoked, at most 366 days), so the caller switches without a gap. A revoked, expired or already
+rotated key is `409`.
+
+Not here yet: a browser pairing page and `last_used_at`.
 
 The proof is `scripts/local-keys-proof.sh <torque-binary> <evidence-dir>`: a
 disposable Torque in a clean environment (no tokens, own HOME/XDG): mint, pair,

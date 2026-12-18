@@ -443,5 +443,6 @@ var executionRoutes = []struct{ method, pattern, scope string }{
 	{"GET", "/api/identity/keys", mcpscopes.Admin},               // named keys (localkeys.go)
 	{"POST", "/api/identity/keys", mcpscopes.Admin},              //
 	{"DELETE", "/api/identity/keys/{id}", mcpscopes.Admin},       //
+	{"POST", "/api/identity/keys/{id}/rotate", mcpscopes.Admin},  //
 	{"POST", "/api/identity/pairing-codes", mcpscopes.Admin},     //
 }
