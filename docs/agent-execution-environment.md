@@ -155,7 +155,7 @@ v0.6.0 or later** (it landed 2026-05-21); an older mux fails at flag parse.
   `loom`, `nanite`, `sigil`, `tangent`, `tangent-dev`, `tesseract`, `torque`,
   `vanta`): the server ids mux proxies, from its catalog's `mcp-servers/`, plus
   `vanta`, which the daemon's default set names. `tether` is not one: mux's own
-  Tether tools are native, not a catalog server. An unknown, empty or repeated
+  Tether tools are native, not a catalog server. Some of these ids are legacy names kept as live wire identifiers (rename tracked in CW-20261231-0002 Part B). An unknown, empty or repeated
   name is a **load-time error** naming the profile, and `torque profiles lint`
   reports it.
 - **`cerberus` and `nanite` are never granted by default.** `cerberus` can

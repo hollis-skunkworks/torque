@@ -14,7 +14,7 @@ Frontend only. Everything below is mocked or derived client-side today.
    (approval) or PR subject, so every device sees the card settle.
 4. **Dedupe keys.** Rules key cards on `correlationId` / `threadId` / subject id. Producers should set
    `correlationId` on `approval.requested` and keep `threadId` stable per conversation.
-5. **Tangent interaction kinds.** `CardKindDef` + `CardActionSpec` mirror interaction kinds loosely (kind id,
-   declared actions, scopes). Need the exact `tangent_interaction_kind_list` schema to map kinds to registry entries.
+5. **HITL queue interaction kinds.** `CardKindDef` + `CardActionSpec` mirror interaction kinds loosely (kind id,
+   declared actions, scopes). Need the exact interaction-kind list schema from the HITL queue backend to map kinds to registry entries.
 6. **StateStore keys.** Card state (dismiss/snooze/settle) is stored under the card id (the dedupe key, e.g.
    `approval:appr-1`), not the event id. Server rows must accept arbitrary string keys.

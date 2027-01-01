@@ -516,7 +516,7 @@ The former flat task body (`tasks`, top-level count/paging/sort/continuation)
 and unpaged search body are removed. The Torque GUI decodes `ListPage` and
 loads one page per request, with explicit continuation. Board totals come from
 facets, and Dashboard task totals come from aggregates; page length is not a
-cohort count. Tachyon work-ops and Tangent have separate cross-project adapters.
+cohort count. Tachyon work-ops has a separate cross-project adapter.
 Merge state does not establish deployment state.
 
 ### Remaining-family reconciliation (CW-20261001-0565)
