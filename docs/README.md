@@ -28,8 +28,7 @@ Start with:
 
 `docs/superpowers/`, `docs/adr/`, `docs/reviews/`, and the older task-tracking
 under `tasks/` and `TEST-RUN-HANDOFF.md` were historical design notes, working
-specs, decision records, and prior-art research — archived to
-`~/dev/agent-os/archive/torque/` in a docs cleanup pass. They were never the
+specs, decision records, and prior-art research — archived outside this repo in a docs cleanup pass. They were never the
 canonical source for current behavior; a fresh doc links to their content
 explicitly where it still matters.
 

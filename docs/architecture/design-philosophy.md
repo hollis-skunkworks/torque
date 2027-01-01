@@ -1,5 +1,7 @@
 # Fragments Engine — Design Philosophy
 
+> Historical design note from the Fragments Engine era. Names such as Fragments Engine and Mentat are retired, and this note does not describe current behavior. See [../README.md](../README.md) for current docs.
+
 ## Status: Living Document
 
 ## Core Principle: Agent-First System Design

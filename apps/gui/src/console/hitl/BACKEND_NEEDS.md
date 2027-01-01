@@ -1,5 +1,7 @@
 # HITL cards: backend needs (H1)
 
+> Historical note: this was written against the Tangent HITL queue (H1/H2 passes, 2026-10), which is retired. The `tangent.*` kind ids and `tangent_*` tool names below no longer exist; treat them as design-time source material and map the needs to whichever service now hosts the HITL queue.
+
 Frontend only. `MockHitlClient` (client.ts) is the only `HitlClient`; the live one wraps Tangent's queue
 behind the same interface. Event kinds (`hitl.<type>.requested`, `hitl.resolved`) are placeholders in
 `model.ts` (`HITL_EVENT_KINDS`, `HITL_CARD_RULES`); remap to `approval.requested/resolved` etc. when the
